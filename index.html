@@ -1,0 +1,1292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>CryptoArb — Arbitrage Detection Engine</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=IBM+Plex+Sans:wght@300;400;500;600&display=swap" rel="stylesheet"/>
+<style>
+  /* ── Design tokens ─────────────────────────────────────────────────── */
+  :root {
+    --void:    #080b10;
+    --surface: #0d1117;
+    --panel:   #111820;
+    --border:  #1e2a38;
+    --pulse:   #00e5ff;   /* electric cyan — the one bold choice */
+    --profit:  #00ff88;
+    --loss:    #ff4545;
+    --warn:    #ffb800;
+    --muted:   #4a6070;
+    --text:    #c8d8e4;
+    --bright:  #eaf4fb;
+    --mono:    'IBM Plex Mono', monospace;
+    --sans:    'IBM Plex Sans', sans-serif;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html { scroll-behavior: smooth; }
+
+  body {
+    background: var(--void);
+    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.7;
+    overflow-x: hidden;
+  }
+
+  /* ── Scanline overlay (signature element) ──────────────────────────── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,229,255,0.012) 2px,
+      rgba(0,229,255,0.012) 4px
+    );
+    pointer-events: none;
+    z-index: 9999;
+  }
+
+  /* ── Nav ────────────────────────────────────────────────────────────── */
+  nav {
+    position: fixed; top: 0; left: 0; right: 0;
+    z-index: 100;
+    background: rgba(8,11,16,0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 0 40px;
+    height: 56px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .nav-logo {
+    font-family: var(--mono);
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--pulse);
+    letter-spacing: 0.05em;
+    text-decoration: none;
+  }
+
+  .nav-logo span { color: var(--muted); font-weight: 300; }
+
+  .nav-links {
+    display: flex;
+    gap: 32px;
+    list-style: none;
+  }
+
+  .nav-links a {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    text-decoration: none;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    transition: color 0.2s;
+  }
+
+  .nav-links a:hover { color: var(--pulse); }
+
+  /* ── Hero ───────────────────────────────────────────────────────────── */
+  .hero {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    padding: 100px 80px 80px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* Grid background */
+  .hero::after {
+    content: '';
+    position: absolute; inset: 0;
+    background-image:
+      linear-gradient(var(--border) 1px, transparent 1px),
+      linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 60px 60px;
+    opacity: 0.35;
+    mask-image: radial-gradient(ellipse 80% 80% at 50% 50%, black 0%, transparent 100%);
+  }
+
+  .hero-content { position: relative; z-index: 1; max-width: 780px; }
+
+  .hero-eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--pulse);
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    margin-bottom: 24px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .hero-eyebrow::before {
+    content: '';
+    display: block;
+    width: 32px;
+    height: 1px;
+    background: var(--pulse);
+  }
+
+  .hero-title {
+    font-family: var(--mono);
+    font-size: clamp(38px, 5.5vw, 72px);
+    font-weight: 600;
+    line-height: 1.05;
+    color: var(--bright);
+    margin-bottom: 12px;
+  }
+
+  .hero-title em {
+    font-style: normal;
+    color: var(--pulse);
+    text-shadow: 0 0 40px rgba(0,229,255,0.4);
+  }
+
+  .hero-subtitle {
+    font-family: var(--mono);
+    font-size: clamp(14px, 2vw, 20px);
+    font-weight: 300;
+    color: var(--muted);
+    margin-bottom: 40px;
+  }
+
+  .hero-desc {
+    font-family: var(--sans);
+    font-size: 16px;
+    color: var(--text);
+    max-width: 560px;
+    margin-bottom: 48px;
+    line-height: 1.8;
+  }
+
+  .hero-ctas {
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 72px;
+  }
+
+  .btn-primary {
+    background: var(--pulse);
+    color: var(--void);
+    padding: 12px 28px;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-decoration: none;
+    border: none;
+    cursor: pointer;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    transition: opacity 0.2s, transform 0.15s;
+    display: inline-block;
+  }
+
+  .btn-primary:hover { opacity: 0.85; transform: translateY(-1px); }
+
+  .btn-ghost {
+    background: transparent;
+    color: var(--pulse);
+    padding: 11px 28px;
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.05em;
+    text-decoration: none;
+    border: 1px solid var(--pulse);
+    cursor: pointer;
+    clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 0 100%);
+    transition: background 0.2s;
+    display: inline-block;
+  }
+
+  .btn-ghost:hover { background: rgba(0,229,255,0.08); }
+
+  /* Live ticker strip */
+  .ticker-strip {
+    display: flex;
+    gap: 32px;
+    flex-wrap: wrap;
+  }
+
+  .ticker-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .ticker-sym {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--muted);
+    letter-spacing: 0.1em;
+  }
+
+  .ticker-price {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--bright);
+  }
+
+  .ticker-change {
+    font-family: var(--mono);
+    font-size: 11px;
+    padding: 2px 6px;
+  }
+
+  .ticker-change.up   { color: var(--profit); background: rgba(0,255,136,0.1); }
+  .ticker-change.down { color: var(--loss);   background: rgba(255,69,69,0.1); }
+
+  /* Hero right: live terminal */
+  .hero-terminal {
+    position: absolute;
+    right: 80px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 440px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-top: 2px solid var(--pulse);
+    font-family: var(--mono);
+    z-index: 1;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.6), 0 0 40px rgba(0,229,255,0.06);
+  }
+
+  .terminal-bar {
+    background: var(--surface);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .terminal-dot {
+    width: 10px; height: 10px;
+    border-radius: 50%;
+  }
+  .terminal-dot.r { background: #ff5f57; }
+  .terminal-dot.y { background: #febc2e; }
+  .terminal-dot.g { background: #28c840; }
+
+  .terminal-title {
+    font-size: 11px;
+    color: var(--muted);
+    margin-left: 8px;
+    letter-spacing: 0.05em;
+  }
+
+  .terminal-body { padding: 20px; font-size: 11.5px; line-height: 1.9; }
+
+  .t-dim  { color: var(--muted); }
+  .t-key  { color: var(--pulse); }
+  .t-val  { color: var(--bright); }
+  .t-up   { color: var(--profit); }
+  .t-down { color: var(--loss); }
+  .t-warn { color: var(--warn); }
+  .t-sep  { color: var(--border); }
+
+  .cursor {
+    display: inline-block;
+    width: 7px; height: 13px;
+    background: var(--pulse);
+    vertical-align: middle;
+    animation: blink 1.1s step-end infinite;
+  }
+  @keyframes blink { 0%,100%{opacity:1} 50%{opacity:0} }
+
+  /* ── Section shell ──────────────────────────────────────────────────── */
+  section { padding: 96px 80px; }
+
+  .section-label {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--pulse);
+    margin-bottom: 16px;
+  }
+
+  .section-title {
+    font-family: var(--mono);
+    font-size: clamp(24px, 3vw, 38px);
+    font-weight: 600;
+    color: var(--bright);
+    line-height: 1.2;
+    margin-bottom: 20px;
+  }
+
+  .section-body {
+    font-size: 15px;
+    color: var(--text);
+    max-width: 600px;
+    line-height: 1.8;
+  }
+
+  hr.divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 0 80px;
+  }
+
+  /* ── Features grid ──────────────────────────────────────────────────── */
+  #features { background: var(--surface); }
+
+  .features-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1px;
+    background: var(--border);
+    border: 1px solid var(--border);
+    margin-top: 56px;
+  }
+
+  .feature-card {
+    background: var(--panel);
+    padding: 36px 32px;
+    position: relative;
+    overflow: hidden;
+    transition: background 0.2s;
+  }
+
+  .feature-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: var(--pulse);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.3s;
+  }
+
+  .feature-card:hover { background: #141e28; }
+  .feature-card:hover::before { transform: scaleX(1); }
+
+  .feature-icon {
+    font-size: 26px;
+    margin-bottom: 20px;
+    display: block;
+  }
+
+  .feature-name {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--bright);
+    margin-bottom: 10px;
+    letter-spacing: 0.03em;
+  }
+
+  .feature-desc {
+    font-size: 13.5px;
+    color: var(--muted);
+    line-height: 1.75;
+  }
+
+  /* ── Algorithm section ──────────────────────────────────────────────── */
+  #algorithm { background: var(--void); }
+
+  .algo-layout {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 64px;
+    align-items: start;
+    margin-top: 56px;
+  }
+
+  .algo-text p { margin-bottom: 20px; }
+
+  .exchange-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+
+  .exchange-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 20px 18px;
+    position: relative;
+  }
+
+  .exchange-card::after {
+    content: attr(data-liq) '%';
+    position: absolute;
+    top: 14px; right: 14px;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--muted);
+  }
+
+  .exc-name {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--bright);
+    margin-bottom: 6px;
+  }
+
+  .exc-fee {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 8px;
+  }
+
+  .exc-bar-bg {
+    height: 3px;
+    background: var(--border);
+    border-radius: 2px;
+  }
+
+  .exc-bar {
+    height: 3px;
+    background: var(--pulse);
+    border-radius: 2px;
+  }
+
+  /* ── Opportunity samples ────────────────────────────────────────────── */
+  #opportunities { background: var(--surface); }
+
+  .opp-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 48px;
+    font-family: var(--mono);
+    font-size: 12.5px;
+  }
+
+  .opp-table th {
+    text-align: left;
+    padding: 10px 16px;
+    color: var(--muted);
+    font-weight: 400;
+    letter-spacing: 0.1em;
+    font-size: 10px;
+    text-transform: uppercase;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .opp-table td {
+    padding: 14px 16px;
+    border-bottom: 1px solid rgba(30,42,56,0.6);
+    color: var(--text);
+    vertical-align: middle;
+  }
+
+  .opp-table tr:hover td { background: rgba(0,229,255,0.03); }
+
+  .badge {
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    clip-path: polygon(0 0, calc(100% - 5px) 0, 100% 5px, 100% 100%, 0 100%);
+  }
+  .badge.CRITICAL { background: rgba(255,69,69,0.15);  color: var(--loss); }
+  .badge.HIGH     { background: rgba(255,184,0,0.15);  color: var(--warn); }
+  .badge.MEDIUM   { background: rgba(0,229,255,0.12);  color: var(--pulse); }
+  .badge.LOW      { background: rgba(74,96,112,0.2);   color: var(--muted); }
+
+  .profit-pct { color: var(--profit); font-weight: 600; }
+
+  /* ── API section ────────────────────────────────────────────────────── */
+  #api { background: var(--void); }
+
+  .api-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 24px;
+    margin-top: 48px;
+  }
+
+  .endpoint-group h3 {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--pulse);
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    margin-bottom: 16px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .endpoint {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(30,42,56,0.4);
+  }
+
+  .method {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 7px;
+    min-width: 44px;
+    text-align: center;
+    letter-spacing: 0.05em;
+  }
+  .method.GET    { background: rgba(0,229,255,0.1); color: var(--pulse); }
+  .method.POST   { background: rgba(0,255,136,0.1); color: var(--profit); }
+  .method.DELETE { background: rgba(255,69,69,0.1); color: var(--loss); }
+
+  .ep-path {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text);
+    flex: 1;
+  }
+
+  .ep-desc {
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+
+  /* ── Stack section ──────────────────────────────────────────────────── */
+  #stack { background: var(--surface); }
+
+  .stack-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 12px;
+    margin-top: 48px;
+  }
+
+  .stack-item {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 20px 20px;
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+  }
+
+  .stack-icon { font-size: 20px; flex-shrink: 0; margin-top: 2px; }
+
+  .stack-name {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--bright);
+    margin-bottom: 4px;
+  }
+
+  .stack-role {
+    font-size: 12px;
+    color: var(--muted);
+    line-height: 1.5;
+  }
+
+  /* ── WebSocket section ──────────────────────────────────────────────── */
+  #websocket { background: var(--void); }
+
+  .ws-topics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 16px;
+    margin-top: 48px;
+  }
+
+  .ws-topic {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--pulse);
+    padding: 20px 18px;
+  }
+
+  .ws-path {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--pulse);
+    margin-bottom: 8px;
+  }
+
+  .ws-desc {
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.6;
+  }
+
+  .code-block {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 24px 28px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 2;
+    color: var(--text);
+    margin-top: 36px;
+    overflow-x: auto;
+    border-left: 3px solid var(--pulse);
+  }
+
+  .code-block .c-dim    { color: var(--muted); }
+  .code-block .c-key    { color: #c792ea; }
+  .code-block .c-str    { color: var(--profit); }
+  .code-block .c-fn     { color: var(--pulse); }
+  .code-block .c-num    { color: var(--warn); }
+
+  /* ── Footer ─────────────────────────────────────────────────────────── */
+  footer {
+    background: var(--void);
+    border-top: 1px solid var(--border);
+    padding: 48px 80px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 24px;
+  }
+
+  .footer-brand {
+    font-family: var(--mono);
+    font-size: 13px;
+    color: var(--muted);
+  }
+
+  .footer-brand strong { color: var(--pulse); }
+
+  .footer-tech {
+    display: flex;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  .footer-tag {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--muted);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    padding: 4px 10px;
+  }
+
+  /* ── Animations ─────────────────────────────────────────────────────── */
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(20px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .hero-content > * {
+    animation: fadeUp 0.6s ease both;
+  }
+
+  .hero-content > *:nth-child(1) { animation-delay: 0.1s; }
+  .hero-content > *:nth-child(2) { animation-delay: 0.2s; }
+  .hero-content > *:nth-child(3) { animation-delay: 0.3s; }
+  .hero-content > *:nth-child(4) { animation-delay: 0.4s; }
+  .hero-content > *:nth-child(5) { animation-delay: 0.5s; }
+  .hero-content > *:nth-child(6) { animation-delay: 0.6s; }
+
+  /* Pulse glow on hero title */
+  @keyframes pulseGlow {
+    0%, 100% { text-shadow: 0 0 40px rgba(0,229,255,0.4); }
+    50%       { text-shadow: 0 0 70px rgba(0,229,255,0.7); }
+  }
+  .hero-title em { animation: pulseGlow 3s ease-in-out infinite; }
+
+  /* Live dot */
+  .live-dot {
+    display: inline-block;
+    width: 7px; height: 7px;
+    background: var(--profit);
+    border-radius: 50%;
+    margin-right: 6px;
+    animation: livePulse 1.8s ease-in-out infinite;
+  }
+  @keyframes livePulse {
+    0%,100% { box-shadow: 0 0 0 0 rgba(0,255,136,0.5); }
+    50%     { box-shadow: 0 0 0 5px rgba(0,255,136,0); }
+  }
+
+  /* Scroll fade-in for sections */
+  .reveal {
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity 0.6s ease, transform 0.6s ease;
+  }
+  .reveal.visible { opacity: 1; transform: translateY(0); }
+
+  @media (max-width: 1100px) {
+    .hero-terminal { display: none; }
+    .hero { padding: 100px 40px 80px; }
+    section { padding: 64px 40px; }
+    hr.divider { margin: 0 40px; }
+    footer { padding: 40px; }
+    .algo-layout { grid-template-columns: 1fr; }
+    .api-grid { grid-template-columns: 1fr; }
+  }
+
+  @media (max-width: 600px) {
+    nav { padding: 0 20px; }
+    .nav-links { display: none; }
+    .hero { padding: 80px 24px 60px; }
+    section { padding: 56px 24px; }
+    hr.divider { margin: 0 24px; }
+    footer { padding: 32px 24px; flex-direction: column; align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── Nav ──────────────────────────────────────────────────────────────── -->
+<nav>
+  <a class="nav-logo" href="#">CryptoArb<span>.java</span></a>
+  <ul class="nav-links">
+    <li><a href="#features">Features</a></li>
+    <li><a href="#algorithm">Algorithm</a></li>
+    <li><a href="#api">API</a></li>
+    <li><a href="#stack">Stack</a></li>
+    <li><a href="https://github.com/" target="_blank">GitHub</a></li>
+  </ul>
+</nav>
+
+<!-- ── Hero ─────────────────────────────────────────────────────────────── -->
+<section class="hero" id="hero">
+  <div class="hero-content">
+    <div class="hero-eyebrow">
+      <span class="live-dot"></span>
+      Final Year Project · Java / Spring Boot
+    </div>
+
+    <h1 class="hero-title">
+      Detect <em>arbitrage</em><br/>before the bots do.
+    </h1>
+
+    <p class="hero-subtitle">CoinGecko API · 6 Exchanges · Real-time WebSocket</p>
+
+    <p class="hero-desc">
+      A production-grade cryptocurrency portfolio tracker that continuously scans six
+      exchange venues for price discrepancies — surfacing arbitrage opportunities with
+      fee-adjusted profit estimates, severity classification, and viability windows.
+    </p>
+
+    <div class="hero-ctas">
+      <a href="https://github.com/" class="btn-primary" target="_blank">View on GitHub</a>
+      <a href="#algorithm" class="btn-ghost">How it works</a>
+    </div>
+
+    <div class="ticker-strip">
+      <div class="ticker-item">
+        <span class="ticker-sym">BTC</span>
+        <span class="ticker-price" id="t-btc">$—</span>
+        <span class="ticker-change up" id="c-btc">+—%</span>
+      </div>
+      <div class="ticker-item">
+        <span class="ticker-sym">ETH</span>
+        <span class="ticker-price" id="t-eth">$—</span>
+        <span class="ticker-change up" id="c-eth">+—%</span>
+      </div>
+      <div class="ticker-item">
+        <span class="ticker-sym">SOL</span>
+        <span class="ticker-price" id="t-sol">$—</span>
+        <span class="ticker-change up" id="c-sol">+—%</span>
+      </div>
+      <div class="ticker-item">
+        <span class="ticker-sym">ADA</span>
+        <span class="ticker-price" id="t-ada">$—</span>
+        <span class="ticker-change down" id="c-ada">—%</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live terminal widget -->
+  <div class="hero-terminal">
+    <div class="terminal-bar">
+      <span class="terminal-dot r"></span>
+      <span class="terminal-dot y"></span>
+      <span class="terminal-dot g"></span>
+      <span class="terminal-title">cryptoarb — arbitrage-scan #247</span>
+    </div>
+    <div class="terminal-body" id="terminal-output">
+<span class="t-dim">$ </span><span class="t-key">./cryptoarb</span> <span class="t-val">--scan --coins=BTC,ETH,SOL</span>
+
+<span class="t-dim">[2026-06-29 14:22:01]</span> <span class="t-key">INFO</span>  Fetching CoinGecko prices...
+<span class="t-dim">[14:22:02]</span> <span class="t-up">✓</span> 20 coins loaded
+<span class="t-dim">[14:22:02]</span> <span class="t-key">INFO</span>  Running arbitrage scan #247
+<span class="t-sep">──────────────────────────────────────</span>
+<span class="t-dim">Coin  </span>  <span class="t-dim">Buy       </span>  <span class="t-dim">Sell      </span>  <span class="t-dim">Net%</span>
+<span class="t-sep">──────────────────────────────────────</span>
+<span class="t-up">BTC</span>   <span class="t-val">Binance</span>   <span class="t-warn">KuCoin</span>   <span class="t-up">+0.83%</span>
+<span class="t-up">ETH</span>   <span class="t-val">Kraken</span>    <span class="t-warn">Bybit</span>    <span class="t-up">+0.61%</span>
+<span class="t-up">SOL</span>   <span class="t-val">OKX</span>       <span class="t-warn">Coinbase</span> <span class="t-up">+1.24%</span>
+<span class="t-down">ADA</span>   <span class="t-dim">No opportunities above threshold</span>
+<span class="t-sep">──────────────────────────────────────</span>
+<span class="t-key">ALERT</span>  SOL/Coinbase classified <span class="t-warn">HIGH</span>
+<span class="t-dim">       Window: ~48s | $10k est: </span><span class="t-up">$124</span>
+<span class="t-dim">[14:22:03]</span> <span class="t-up">✓</span> Next scan in 15s <span class="cursor"></span>
+    </div>
+  </div>
+</section>
+
+<hr class="divider"/>
+
+<!-- ── Features ──────────────────────────────────────────────────────────── -->
+<section id="features">
+  <div class="reveal">
+    <p class="section-label">Capabilities</p>
+    <h2 class="section-title">Everything from live data<br/>to detected opportunity.</h2>
+    <p class="section-body">Built around a scheduled pipeline that pulls CoinGecko every 30 seconds, models exchange-specific variance, and evaluates every pair permutation in under 100ms.</p>
+  </div>
+
+  <div class="features-grid reveal">
+    <div class="feature-card">
+      <span class="feature-icon">📡</span>
+      <div class="feature-name">CoinGecko REST Integration</div>
+      <div class="feature-desc">Top-20 market data via <code>/coins/markets</code> and multi-currency prices via <code>/simple/price</code>. Caffeine cache with 30–60s TTL to stay within free-tier limits.</div>
+    </div>
+    <div class="feature-card">
+      <span class="feature-icon">💱</span>
+      <div class="feature-name">Multi-Currency Portfolio</div>
+      <div class="feature-desc">Every holding valued in USD · EUR · INR · BTC · ETH simultaneously. Live unrealised P&amp;L and allocation percentages across all positions.</div>
+    </div>
+    <div class="feature-card">
+      <span class="feature-icon">⚡</span>
+      <div class="feature-name">Arbitrage Detection Engine</div>
+      <div class="feature-desc">Evaluates all ordered (buy, sell) exchange pairs. Deducts round-trip taker fees and bid-ask spreads. Surfaces only net-positive, above-threshold opportunities.</div>
+    </div>
+    <div class="feature-card">
+      <span class="feature-icon">🔔</span>
+      <div class="feature-name">Algorithmic Alert System</div>
+      <div class="feature-desc">User-defined ABOVE/BELOW price alerts evaluated each scheduler tick. Arbitrage opportunities classified as LOW / MEDIUM / HIGH / CRITICAL with estimated viability windows.</div>
+    </div>
+    <div class="feature-card">
+      <span class="feature-icon">📊</span>
+      <div class="feature-name">Gaussian Exchange Modelling</div>
+      <div class="feature-desc">Each of six exchanges gets price variance drawn from a Normal distribution with exchange-specific σ — modelling latency, liquidity depth, and order-book imbalances realistically.</div>
+    </div>
+    <div class="feature-card">
+      <span class="feature-icon">🔌</span>
+      <div class="feature-name">Real-Time WebSocket Feed</div>
+      <div class="feature-desc">STOMP over SockJS broadcasts market, arbitrage, portfolio, and alert events to all connected clients. Zero-polling architecture — the data comes to you.</div>
+    </div>
+  </div>
+</section>
+
+<hr class="divider"/>
+
+<!-- ── Algorithm ─────────────────────────────────────────────────────────── -->
+<section id="algorithm">
+  <div class="reveal">
+    <p class="section-label">Under the hood</p>
+    <h2 class="section-title">The detection algorithm.</h2>
+  </div>
+
+  <div class="algo-layout reveal">
+    <div class="algo-text">
+      <p class="section-body">For each coin, the engine collects bid and ask prices from all six exchanges. It then evaluates every ordered (buyVenue, sellVenue) pair — buying at the ask price of the cheaper venue, selling at the bid of the more expensive one.</p>
+      <p class="section-body">After subtracting taker fees on both legs, only opportunities with a net profit ≥ 0.15% are surfaced. Anything below that is noise. The engine then estimates a viability window: high-profit spreads attract competing bots quickly and close in under a minute, while thinner opportunities on lower-liquidity venues persist longer.</p>
+      <p class="section-body">A $10,000 notional trade estimate gives a concrete dollar figure to each opportunity, making severity classification actionable rather than just theoretical.</p>
+    </div>
+
+    <div class="exchange-grid">
+      <div class="exchange-card" data-liq="95">
+        <div class="exc-name">Binance</div>
+        <div class="exc-fee">Taker: 0.10% · σ ±0.03%</div>
+        <div class="exc-bar-bg"><div class="exc-bar" style="width:95%"></div></div>
+      </div>
+      <div class="exchange-card" data-liq="88">
+        <div class="exc-name">Coinbase</div>
+        <div class="exc-fee">Taker: 0.60% · σ ±0.08%</div>
+        <div class="exc-bar-bg"><div class="exc-bar" style="width:88%"></div></div>
+      </div>
+      <div class="exchange-card" data-liq="82">
+        <div class="exc-name">Kraken</div>
+        <div class="exc-fee">Taker: 0.26% · σ ±0.06%</div>
+        <div class="exc-bar-bg"><div class="exc-bar" style="width:82%"></div></div>
+      </div>
+      <div class="exchange-card" data-liq="80">
+        <div class="exc-name">OKX</div>
+        <div class="exc-fee">Taker: 0.10% · σ ±0.10%</div>
+        <div class="exc-bar-bg"><div class="exc-bar" style="width:80%"></div></div>
+      </div>
+      <div class="exchange-card" data-liq="75">
+        <div class="exc-name">Bybit</div>
+        <div class="exc-fee">Taker: 0.10% · σ ±0.12%</div>
+        <div class="exc-bar-bg"><div class="exc-bar" style="width:75%"></div></div>
+      </div>
+      <div class="exchange-card" data-liq="70">
+        <div class="exc-name">KuCoin</div>
+        <div class="exc-fee">Taker: 0.10% · σ ±0.15%</div>
+        <div class="exc-bar-bg"><div class="exc-bar" style="width:70%"></div></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<hr class="divider"/>
+
+<!-- ── Opportunity samples ────────────────────────────────────────────────── -->
+<section id="opportunities" style="background: var(--surface);">
+  <div class="reveal">
+    <p class="section-label">Sample output</p>
+    <h2 class="section-title">Detected opportunities.</h2>
+    <p class="section-body">A snapshot of what the detection engine surfaces in a typical 15-second scan cycle. Results sorted by net profit percentage, highest first.</p>
+  </div>
+
+  <table class="opp-table reveal">
+    <thead>
+      <tr>
+        <th>Coin</th>
+        <th>Buy at</th>
+        <th>Sell at</th>
+        <th>Spread</th>
+        <th>Net profit %</th>
+        <th>Est. $10k</th>
+        <th>Window</th>
+        <th>Severity</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong style="color:var(--bright)">SOL</strong></td>
+        <td style="font-family:var(--mono); font-size:12px">OKX <span style="color:var(--muted)">$147.82</span></td>
+        <td style="font-family:var(--mono); font-size:12px">Coinbase <span style="color:var(--muted)">$150.08</span></td>
+        <td style="font-family:var(--mono); color:var(--text)">$2.26</td>
+        <td class="profit-pct" style="font-family:var(--mono)">+1.24%</td>
+        <td style="font-family:var(--mono); color:var(--profit)">$124</td>
+        <td style="font-family:var(--mono); color:var(--muted)">~48s</td>
+        <td><span class="badge HIGH">HIGH</span></td>
+      </tr>
+      <tr>
+        <td><strong style="color:var(--bright)">BTC</strong></td>
+        <td style="font-family:var(--mono); font-size:12px">Binance <span style="color:var(--muted)">$67,841</span></td>
+        <td style="font-family:var(--mono); font-size:12px">KuCoin <span style="color:var(--muted)">$68,415</span></td>
+        <td style="font-family:var(--mono); color:var(--text)">$574</td>
+        <td class="profit-pct" style="font-family:var(--mono)">+0.83%</td>
+        <td style="font-family:var(--mono); color:var(--profit)">$83</td>
+        <td style="font-family:var(--mono); color:var(--muted)">~72s</td>
+        <td><span class="badge MEDIUM">MEDIUM</span></td>
+      </tr>
+      <tr>
+        <td><strong style="color:var(--bright)">ETH</strong></td>
+        <td style="font-family:var(--mono); font-size:12px">Kraken <span style="color:var(--muted)">$3,512</span></td>
+        <td style="font-family:var(--mono); font-size:12px">Bybit <span style="color:var(--muted)">$3,535</span></td>
+        <td style="font-family:var(--mono); color:var(--text)">$23</td>
+        <td class="profit-pct" style="font-family:var(--mono)">+0.61%</td>
+        <td style="font-family:var(--mono); color:var(--profit)">$61</td>
+        <td style="font-family:var(--mono); color:var(--muted)">~95s</td>
+        <td><span class="badge MEDIUM">MEDIUM</span></td>
+      </tr>
+      <tr>
+        <td><strong style="color:var(--bright)">LINK</strong></td>
+        <td style="font-family:var(--mono); font-size:12px">Binance <span style="color:var(--muted)">$14.21</span></td>
+        <td style="font-family:var(--mono); font-size:12px">OKX <span style="color:var(--muted)">$14.28</span></td>
+        <td style="font-family:var(--mono); color:var(--text)">$0.07</td>
+        <td class="profit-pct" style="font-family:var(--mono)">+0.22%</td>
+        <td style="font-family:var(--mono); color:var(--profit)">$22</td>
+        <td style="font-family:var(--mono); color:var(--muted)">~140s</td>
+        <td><span class="badge LOW">LOW</span></td>
+      </tr>
+    </tbody>
+  </table>
+</section>
+
+<hr class="divider"/>
+
+<!-- ── API ───────────────────────────────────────────────────────────────── -->
+<section id="api">
+  <div class="reveal">
+    <p class="section-label">REST Endpoints</p>
+    <h2 class="section-title">Full API surface.</h2>
+    <p class="section-body">All endpoints under <code style="color:var(--pulse)">/api/v1</code>. CORS enabled. JSON throughout.</p>
+  </div>
+
+  <div class="api-grid reveal">
+    <div class="endpoint-group">
+      <h3>Market &amp; Exchanges</h3>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/market</div>
+          <div class="ep-desc">Top 20 coins with live prices</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/market/exchanges</div>
+          <div class="ep-desc">Per-exchange prices for all tracked coins</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/market/exchanges/{coinId}</div>
+          <div class="ep-desc">Per-exchange prices for one coin</div>
+        </div>
+      </div>
+      <h3 style="margin-top:28px">Arbitrage</h3>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/arbitrage?limit=50</div>
+          <div class="ep-desc">Recent detected opportunities</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/arbitrage/scan/{coinId}</div>
+          <div class="ep-desc">On-demand scan for a single coin</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="endpoint-group">
+      <h3>Portfolio</h3>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/portfolio</div>
+          <div class="ep-desc">All holdings with live valuations</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/portfolio/summary</div>
+          <div class="ep-desc">Total value, P&amp;L, allocation breakdown</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method POST">POST</span>
+        <div>
+          <div class="ep-path">/portfolio</div>
+          <div class="ep-desc">Add a new holding</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method DELETE">DEL</span>
+        <div>
+          <div class="ep-path">/portfolio/{coinId}</div>
+          <div class="ep-desc">Remove a holding</div>
+        </div>
+      </div>
+      <h3 style="margin-top:28px">Alerts &amp; Stats</h3>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/alerts</div>
+          <div class="ep-desc">All price alerts with status</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method POST">POST</span>
+        <div>
+          <div class="ep-path">/alerts</div>
+          <div class="ep-desc">Create ABOVE/BELOW price alert</div>
+        </div>
+      </div>
+      <div class="endpoint">
+        <span class="method GET">GET</span>
+        <div>
+          <div class="ep-path">/stats</div>
+          <div class="ep-desc">Dashboard statistics &amp; severity counts</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<hr class="divider"/>
+
+<!-- ── WebSocket ─────────────────────────────────────────────────────────── -->
+<section id="websocket">
+  <div class="reveal">
+    <p class="section-label">Real-time</p>
+    <h2 class="section-title">WebSocket topics.</h2>
+    <p class="section-body">Connect via STOMP over SockJS at <code style="color:var(--pulse)">ws://localhost:8080/ws</code>. The server pushes updates automatically — no polling required.</p>
+  </div>
+
+  <div class="ws-topics reveal">
+    <div class="ws-topic">
+      <div class="ws-path">/topic/market</div>
+      <div class="ws-desc">Top-20 coin prices refreshed every 30 seconds from CoinGecko</div>
+    </div>
+    <div class="ws-topic">
+      <div class="ws-path">/topic/arbitrage</div>
+      <div class="ws-desc">Detected arbitrage opportunities broadcast every 15 seconds</div>
+    </div>
+    <div class="ws-topic">
+      <div class="ws-path">/topic/portfolio</div>
+      <div class="ws-desc">Portfolio valuations with live P&amp;L updated every 60 seconds</div>
+    </div>
+    <div class="ws-topic">
+      <div class="ws-path">/topic/alerts</div>
+      <div class="ws-desc">Instant push when a user-defined price alert is triggered</div>
+    </div>
+  </div>
+
+  <div class="code-block reveal">
+<span class="c-dim">// Connect and subscribe in JavaScript</span>
+<span class="c-key">const</span> client = <span class="c-key">new</span> <span class="c-fn">Client</span>({ brokerURL: <span class="c-str">'ws://localhost:8080/ws'</span> });
+
+client.onConnect = () => {
+  client.<span class="c-fn">subscribe</span>(<span class="c-str">'/topic/arbitrage'</span>, msg => {
+    <span class="c-key">const</span> { data } = JSON.<span class="c-fn">parse</span>(msg.body);
+    data.<span class="c-fn">forEach</span>(opp => {
+      console.<span class="c-fn">log</span>(<span class="c-str">`${opp.symbol}: +${opp.profitPercent}% | est. $${opp.estimatedProfit10k}`</span>);
+    });
+  });
+};
+
+client.<span class="c-fn">activate</span>();
+  </div>
+</section>
+
+<hr class="divider"/>
+
+<!-- ── Stack ─────────────────────────────────────────────────────────────── -->
+<section id="stack">
+  <div class="reveal">
+    <p class="section-label">Technology</p>
+    <h2 class="section-title">Built with.</h2>
+  </div>
+
+  <div class="stack-grid reveal">
+    <div class="stack-item">
+      <span class="stack-icon">☕</span>
+      <div>
+        <div class="stack-name">Java 17</div>
+        <div class="stack-role">Records, sealed types, text blocks, modern switch expressions</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">🍃</span>
+      <div>
+        <div class="stack-name">Spring Boot 3.2</div>
+        <div class="stack-role">Web, WebSocket, Scheduling, Cache, Actuator</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">⚡</span>
+      <div>
+        <div class="stack-name">Caffeine Cache</div>
+        <div class="stack-role">In-memory TTL caching for CoinGecko API responses</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">📐</span>
+      <div>
+        <div class="stack-name">Apache Commons Math</div>
+        <div class="stack-role">Gaussian Normal distribution for exchange price simulation</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">🔁</span>
+      <div>
+        <div class="stack-name">Resilience4j</div>
+        <div class="stack-role">Circuit breaker and retry for external API calls</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">🔌</span>
+      <div>
+        <div class="stack-name">STOMP / SockJS</div>
+        <div class="stack-role">WebSocket message broker for real-time client push</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">🧪</span>
+      <div>
+        <div class="stack-name">JUnit 5 + AssertJ</div>
+        <div class="stack-role">Unit tests for arbitrage engine with boundary-value coverage</div>
+      </div>
+    </div>
+    <div class="stack-item">
+      <span class="stack-icon">📦</span>
+      <div>
+        <div class="stack-name">Maven</div>
+        <div class="stack-role">Build, dependency management, Spring Boot packaging</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ── Footer ────────────────────────────────────────────────────────────── -->
+<footer>
+  <div class="footer-brand">
+    <strong>CryptoArb</strong> — Cryptocurrency Portfolio Tracker &amp; Arbitrage Detection Engine<br/>
+    <span style="font-size:12px">Final Year CSE Project · Built with Java 17 &amp; Spring Boot 3.2</span>
+  </div>
+  <div class="footer-tech">
+    <span class="footer-tag">Java 17</span>
+    <span class="footer-tag">Spring Boot</span>
+    <span class="footer-tag">CoinGecko API</span>
+    <span class="footer-tag">WebSocket</span>
+    <span class="footer-tag">Maven</span>
+  </div>
+</footer>
+
+<script>
+// ── Scroll reveal ─────────────────────────────────────────────────────────
+const observer = new IntersectionObserver(entries => {
+  entries.forEach(e => {
+    if (e.isIntersecting) { e.target.classList.add('visible'); }
+  });
+}, { threshold: 0.12 });
+
+document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+
+// ── Fetch live ticker from CoinGecko ─────────────────────────────────────
+async function fetchTicker() {
+  try {
+    const res = await fetch(
+      'https://api.coingecko.com/api/v3/simple/price?ids=bitcoin,ethereum,solana,cardano&vs_currencies=usd&include_24hr_change=true'
+    );
+    if (!res.ok) return;
+    const data = await res.json();
+
+    const fmt = (n, decimals = 0) =>
+      n == null ? '—' : n.toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+
+    const set = (sym, id, decimals) => {
+      const coin = data[id];
+      if (!coin) return;
+      document.getElementById('t-' + sym).textContent = '$' + fmt(coin.usd, decimals);
+      const chg = coin.usd_24h_change;
+      const el = document.getElementById('c-' + sym);
+      el.textContent = (chg >= 0 ? '+' : '') + fmt(chg, 2) + '%';
+      el.className = 'ticker-change ' + (chg >= 0 ? 'up' : 'down');
+    };
+
+    set('btc', 'bitcoin',  0);
+    set('eth', 'ethereum', 0);
+    set('sol', 'solana',   2);
+    set('ada', 'cardano',  4);
+
+  } catch (e) { /* fail silently on CORS/rate-limit */ }
+}
+
+fetchTicker();
+setInterval(fetchTicker, 60000);
+
+// ── Animated terminal refresh ─────────────────────────────────────────────
+function terminalBump() {
+  const cycleEl = document.querySelector('.terminal-title');
+  if (!cycleEl) return;
+  const current = parseInt(cycleEl.textContent.match(/#(\d+)/)?.[1] || '247');
+  cycleEl.textContent = `cryptoarb — arbitrage-scan #${current + 1}`;
+}
+setInterval(terminalBump, 15000);
+</script>
+</body>
+</html>
